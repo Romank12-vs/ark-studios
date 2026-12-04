@@ -160,3 +160,67 @@ test('normalize keeps the songs a rehearsal is for, and gives older ones none', 
   const st = C.normalize({ clients: [{ id: 'c', name: 'X', performances: [], rehearsals: [{ id: 'r1', perfIds: ['p1'], songIds: ['s1'] }, { id: 'r2' }] }] });
   assert.deepEqual(st.clients[0].rehearsals.map(r => r.songIds), [['s1'], []]);
 });
+
+/* ---------- song lists ---------- */
+const DEF = ['Bride', 'Groom', 'Couple', 'Family', 'Cousins', 'Sisters', 'Friends'];
+test('song lists: new installs and older saves get the default lists', () => {
+  for (const st of [C.normalize(null), C.normalize(v2), C.blank()]) {
+    const ls = st.settings.songLists;
+    assert.deepEqual(ls.map(l => l.name), DEF);
+    assert.ok(ls.every(l => Array.isArray(l.songs) && l.songs.length === 0));
+    assert.equal(new Set(ls.map(l => l.id)).size, DEF.length);
+  }
+  assert.deepEqual(C.normalize({ clients: [], settings: { songLists: [] } }).settings.songLists, [], 'an emptied library stays empty');
+});
+
+test('song lists: damaged entries are cleaned', () => {
+  const ls = C.normalize({ clients: [], settings: { songLists: [
+    { name: 'Groom', songs: [{ title: 'A', dur: 'x' }, null, { dur: -5 }, { title: 'B', artist: 'Film', dur: 200 }] }, 'junk', null, {}] } }).settings.songLists;
+  assert.deepEqual(ls.map(l => l.name), ['Groom', 'List']);
+  assert.deepEqual(ls[0].songs.map(({ id, ...x }) => x), [{ title: 'A', artist: '', dur: 0 }, { title: 'Song', artist: '', dur: 0 }, { title: 'B', artist: 'Film', dur: 200 }]);
+  assert.ok(ls[0].id && ls[0].songs.every(x => x.id));
+  assert.deepEqual(ls[1].songs, []);
+  assert.deepEqual(C.normalize({ clients: [], settings: { songLists: 'x' } }).settings.songLists.map(l => l.name), DEF);
+});
+
+test('a performance keeps its picked list', () => {
+  const st = C.normalize({ clients: [{ id: 'c', performances: [{ id: 'p1', songList: 'L1' }, { id: 'p2' }] }] });
+  assert.equal(st.clients[0].performances[0].songList, 'L1');
+  assert.equal(st.clients[0].performances[1].songList, '');
+});
+
+test('listFor guesses the list from the performance name', () => {
+  const lists = DEF.map(name => ({ id: name.toLowerCase(), name, songs: [] }));
+  const g = (title, songList) => (C.listFor(lists, { title, songList: songList || '' }) || {}).name || null;
+  assert.equal(g('Bride entry'), 'Bride');
+  assert.equal(g("Bride's sisters"), 'Sisters', 'the kind named last wins');
+  assert.equal(g('Cousins group'), 'Cousins');
+  assert.equal(g('Cousin dance'), 'Cousins');
+  assert.equal(g('BRIDES'), 'Bride');
+  assert.equal(g('Mom and Dad'), null);
+  assert.equal(g('Bride entry', 'groom'), 'Groom', 'a picked list wins over the guess');
+  assert.equal(g('Bride entry', 'deleted-list'), 'Bride', 'a deleted pick falls back to the guess');
+  const both = [{ id: 'bg', name: 'Bride & Groom', songs: [] }, ...lists];
+  assert.equal(C.listFor(both, { title: 'Bride entry' }).name, 'Bride', 'every word of a list name must be in the title');
+  assert.equal(C.listFor(both, { title: 'Groom and bride dance' }).name, 'Bride & Groom');
+  const twins = [{ id: 'a', name: 'Family', songs: [] }, { id: 'b', name: 'family', songs: [] }];
+  assert.equal(C.listFor(twins, { title: 'Family dance' }).id, 'a', 'on a tie the earlier list wins');
+  assert.equal(C.listFor([], { title: 'Bride entry' }), null);
+});
+
+test('songOptionsText numbers the songs with film and duration', () => {
+  const list = { songs: [{ title: 'Kudmayi', artist: 'Rocky Aur Rani', dur: 220 }, { title: 'Sajna', artist: '', dur: 0 }, { title: 'X', artist: 'Y', dur: 0 }] };
+  assert.equal(C.songOptionsText(list), '1. Kudmayi (Rocky Aur Rani) – 3:40\n2. Sajna\n3. X (Y)');
+  assert.equal(C.songOptionsText({ songs: [] }), '—');
+  assert.equal(C.songOptionsText(null), '—');
+});
+
+test('restoring a backup from before song lists keeps the lists already on the phone', () => {
+  const mine = [{ id: 'L1', name: 'Groom', songs: [{ id: 's1', title: 'Kudmayi', artist: '', dur: 220 }] }];
+  const older = C.fromBackup(v2, mine);
+  assert.equal(older.clients[0].name, 'Priya & Arjun');
+  assert.deepEqual(older.settings.songLists, mine, 'a backup that knows nothing of lists leaves them alone');
+  const withLists = C.fromBackup({ clients: [], settings: { songLists: [{ id: 'B1', name: 'Bride', songs: [] }] } }, mine);
+  assert.deepEqual(withLists.settings.songLists.map(l => l.id), ['B1'], 'a backup with lists brings its own');
+  assert.deepEqual(C.fromBackup({ clients: [], settings: { songLists: [] } }, mine).settings.songLists, [], 'even an empty set');
+});

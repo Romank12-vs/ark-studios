@@ -34,7 +34,7 @@
 <script>
 (function(){
 "use strict";
-const {customFuncs,receiptPayment,LEAD_CHOICES,STEPS,V1_TPL,uid,pad,isoOf,todayISO,addDays,daysLeft,fmtDate,dayLabel,fmtTime,parseDur,fmtDur,money,num,waNumber,waHref,nextIdx,doneN,nextStepKey,nextStepLabel,nextStepDoneLabel,songsOf,perfDur,readyOf,totals,isActive,upcomingReh,rehItems,nextRehFor,blank,normalize,BACKUP_MARKER,backupFileName,parseBackup}=window.TaalCore;
+const {fromBackup,listFor,songOptionsText,customFuncs,receiptPayment,LEAD_CHOICES,STEPS,V1_TPL,uid,pad,isoOf,todayISO,addDays,daysLeft,fmtDate,dayLabel,fmtTime,parseDur,fmtDur,money,num,waNumber,waHref,nextIdx,doneN,nextStepKey,nextStepLabel,nextStepDoneLabel,songsOf,perfDur,readyOf,totals,isActive,upcomingReh,rehItems,nextRehFor,blank,normalize,BACKUP_MARKER,backupFileName,parseBackup}=window.TaalCore;
 /* ================= constants ================= */
 const KEY='taal-v2', OLD_KEY='taal-choreo-v1';
 const STEP_DONE=['Song finalised','Editing done','Choreography done','Taught','Practice done'];
@@ -55,7 +55,7 @@ const CHARGE_PRESETS=['Choreography package','Extra song','Extra rehearsal','Pro
 
 const TPL_ORDER=['update','finalize','practice','rehearsal','payment','receipt','runsheet','thanks','custom'];
 const TPL_CHIP={update:'Progress',finalize:'Finalise',practice:'Practice',rehearsal:'Rehearsal',payment:'Payment',receipt:'Receipt',runsheet:'Run sheet',thanks:'Thank you',custom:'Custom'};
-const TPL_NAMES={update:'Progress update',finalize:'Finalise songs',practice:'Practice reminder',rehearsal:'Rehearsal reminder',payment:'Payment reminder',receipt:'Payment receipt',runsheet:'Run sheet for DJ',thanks:'Thank you & review',custom:'Custom',tutorial:'Practice video'};
+const TPL_NAMES={update:'Progress update',finalize:'Finalise songs',practice:'Practice reminder',rehearsal:'Rehearsal reminder',payment:'Payment reminder',receipt:'Payment receipt',runsheet:'Run sheet for DJ',thanks:'Thank you & review',custom:'Custom',options:'Song options',tutorial:'Practice video'};
 const DEFAULTS={
 hinglish:{
  update:"Hi {client} 😊\n\n*{event}* ka choreography update:\n\n{statusList}\n\n✅ {readyCount}/{totalCount} songs ready. {countdown}\n\n— {studio}",
@@ -67,6 +67,7 @@ hinglish:{
  runsheet:"*Run sheet: {event}*\n📅 {date}\n📍 {venue}\n\n{runSheet}\n\n— {studio}",
  thanks:"Hi {client} 😊\n\nAapke {event} mein kaam karke bahut maza aaya! Thank you for trusting us 💃🕺\n\nAgar experience accha laga ho to ek chhota sa review de dijiye, bahut help hogi 🙏\n\n— {studio}",
  custom:"Hi {client} 😊\n\n\n\n— {studio}",
+ options:"Hi {client} 😊\n\n*{performance}* ke liye kuch song options:\n\n{songOptions}\n\nJo songs pasand aayein, unke number bata dijiye. Phir hum duration aur editing plan karenge 🙏\n\n— {studio}",
  tutorial:"🎵 *{song}* ({performance})\n\nPractice video: {tutorialLink}\n\nRoz 2-3 baar video ke saath practice karein 💃\n\n— {studio}"
 },
 english:{
@@ -79,6 +80,7 @@ english:{
  runsheet:"*Run sheet: {event}*\n📅 {date}\n📍 {venue}\n\n{runSheet}\n\n— {studio}",
  thanks:"Hi {client} 😊\n\nIt was a joy working on your {event}! Thank you for trusting us 💃🕺\n\nIf you enjoyed the experience, a short review would mean a lot 🙏\n\n— {studio}",
  custom:"Hi {client} 😊\n\n\n\n— {studio}",
+ options:"Hi {client} 😊\n\nHere are some song options for *{performance}*:\n\n{songOptions}\n\nJust reply with the numbers you like, and we’ll plan the durations and editing 🙏\n\n— {studio}",
  tutorial:"🎵 *{song}* ({performance})\n\nPractice video: {tutorialLink}\n\nPlease practise with it 2-3 times a day 💃\n\n— {studio}"
 }};
 const STATUS_MSG={
@@ -135,6 +137,8 @@ const getC=id=>state.clients.find(c=>c.id===id);
 const getP=(c,id)=>c&&c.performances.find(p=>p.id===id);
 const getS=(p,id)=>p&&p.songs.find(s=>s.id===id);
 const getR=(c,id)=>c&&c.rehearsals.find(r=>r.id===id);
+const songLists=()=>state.settings.songLists;
+const getL=id=>songLists().find(l=>l.id===id);
 function rehPerformers(c,r){const ids=r.perfIds&&r.perfIds.length?r.perfIds:c.performances.map(p=>p.id);const seen={},out=[];ids.forEach(id=>{const p=getP(c,id);if(p) p.performers.forEach(x=>{const k=x.name.toLowerCase();if(!seen[k]){seen[k]=1;out.push(x)}})});return out}
 function attendCount(c,r){const ps=rehPerformers(c,r);return {n:ps.filter(p=>r.attendance[p.id]).length,of:ps.length}}
 function whenBadge(c){
@@ -185,6 +189,7 @@ function msgVars(c,ctx={}){
     lastAmount:last?money(last.amount):'—',lastMode:last?last.mode:'—',lastDate:last?fmtDate(last.date,{day:'numeric',month:'short'}):'—',
     runSheet:run?(run+(tot?`\n\n⏱ Total: ${fmtDur(tot)}`:'')):'—',
     song:s?s.title:'',performance:p?p.title:'',tutorialLink:s?(s.tutorial||s.ref||''):'',
+    songOptions:songOptionsText(ctx.lid&&getL(ctx.lid)),
     studio:studioSig(),name:st.name||''
   };
 }
@@ -325,13 +330,18 @@ function songsTab(c){
     const pr=p.songs.filter(s=>nextIdx(s)===5).length,dur=perfDur(p);
     const due=isActive(c)?p.songs.filter(s=>nextIdx(s)===4&&!nextRehFor(c,p,s,true)):[];
     h+=`<div class="group-head"><span class="perf-title"><span class="order" title="Order on event day">${i+1}</span><span class="clip">${esc(p.title)}</span><span class="tail">&nbsp;· ${pr} of ${p.songs.length} ready${dur?' · '+fmtDur(dur):''}</span></span><button class="iconbtn more-btn" data-act="perfMenu" data-c="${c.id}" data-p="${p.id}" aria-label="Options for ${esc(p.title)}">${ic('more')}</button></div>
-    <div class="group">${p.songs.map(s=>songRow(c,p,s)).join('')}${due.length?practiceRow(c,p,due):''}<button class="row add" data-act="newSong" data-c="${c.id}" data-p="${p.id}">${ic('plus')}Add song</button></div>
+    <div class="group">${p.songs.map(s=>songRow(c,p,s)).join('')}${due.length?practiceRow(c,p,due):''}${!p.songs.length&&isActive(c)?optionsRow(c,p):''}<button class="row add" data-act="newSong" data-c="${c.id}" data-p="${p.id}">${ic('plus')}Add song</button></div>
     ${p.props?`<p class="group-foot">Props and costume: ${esc(p.props)}</p>`:''}`;
   });
   if(notFinal) h+=`<div class="group" style="margin-top:16px"><button class="row" data-act="compose" data-c="${c.id}" data-t="finalize">${ic('wa')}<span class="row-main"><span class="row-title">Ask to finalise ${notFinal} song${notFinal>1?'s':''}</span></span>${ic('chev','row-chev')}</button></div>`;
   h+=`<div style="margin-top:16px"><button class="btn primary block" data-act="newPerf" data-c="${c.id}">${ic('plus')}Add performance</button></div>`;
   if(!c.performances.length) h+=`<p class="muted small" style="text-align:center;margin-top:12px">Add a performance like “Bride entry” or “Cousins group”, then add its songs. Their order here becomes the event-day run sheet.</p>`;
   return h;
+}
+// A performance with no songs yet: the moment to send the client options from its song list.
+function optionsRow(c,p){
+  const sl=listFor(songLists(),p);
+  return `<button class="row suggest" data-act="sendOptions" data-c="${c.id}" data-p="${p.id}">${ic('wa')}<span class="row-main"><span class="row-title">Send song options</span><span class="row-sub">${sl?'From the '+esc(sl.name)+' list':'Pick a list'}</span></span>${ic('chev','row-chev')}</button>`;
 }
 // Taught songs with no rehearsal coming up for them: suggest one, set up for just those songs.
 function practiceRow(c,p,due){
@@ -364,6 +374,7 @@ function perfMenu(c,p){
   const bits=[p.type,p.format,p.performers.length?p.performers.length+' performer'+(p.performers.length>1?'s':''):'',fmtDur(perfDur(p))].filter(Boolean).join(' · ');
   openSheet(esc(p.title),`${bits?`<p class="page-sub" style="margin:-8px 0 12px">${esc(bits)}</p>`:''}<div class="group">
   <button class="row" data-act="editPerf" ${ids}>${ic('edit')}<span class="row-main"><span class="row-title">Edit performance</span></span></button>
+  <button class="row" data-act="sendOptions" ${ids}>${ic('wa')}<span class="row-main"><span class="row-title">Send song options</span></span></button>
   ${p.songs.length>1?`<button class="row" data-act="songOrder" ${ids}>${ic('list')}<span class="row-main"><span class="row-title">Reorder songs</span></span></button>`:''}
   ${i>0?`<button class="row" data-act="movePerf" ${ids} data-d="-1">${ic('up')}<span class="row-main"><span class="row-title">Move up</span></span></button>`:''}
   ${i<c.performances.length-1?`<button class="row" data-act="movePerf" ${ids} data-d="1">${ic('down')}<span class="row-main"><span class="row-title">Move down</span></span></button>`:''}</div>`);
@@ -484,7 +495,7 @@ function todoView(){
   return h;
 }
 
-const TPL_VARS='<code>{client}</code> <code>{event}</code> <code>{date}</code> <code>{venue}</code> <code>{countdown}</code> <code>{statusList}</code> <code>{pendingList}</code> <code>{finalizeList}</code> <code>{practiceList}</code> <code>{readyCount}</code> <code>{totalCount}</code> <code>{rehearsalDate}</code> <code>{rehearsalTime}</code> <code>{rehearsalPlace}</code> <code>{rehearsalItems}</code> <code>{total}</code> <code>{paid}</code> <code>{balance}</code> <code>{upiLine}</code> <code>{lastAmount}</code> <code>{runSheet}</code> <code>{studio}</code>';
+const TPL_VARS='<code>{client}</code> <code>{event}</code> <code>{date}</code> <code>{venue}</code> <code>{countdown}</code> <code>{statusList}</code> <code>{pendingList}</code> <code>{finalizeList}</code> <code>{practiceList}</code> <code>{readyCount}</code> <code>{totalCount}</code> <code>{rehearsalDate}</code> <code>{rehearsalTime}</code> <code>{rehearsalPlace}</code> <code>{rehearsalItems}</code> <code>{total}</code> <code>{paid}</code> <code>{balance}</code> <code>{upiLine}</code> <code>{lastAmount}</code> <code>{runSheet}</code> <code>{performance}</code> <code>{songOptions}</code> <code>{studio}</code>';
 const LEAD_LABEL={30:'30 min',60:'1 hr',120:'2 hr'};
 function remindersHTML(){
   if(!ArkNative.isNative()) return `<p class="group-foot">Reminders work in the Android app.</p>`;
@@ -508,7 +519,10 @@ function moreView(){
   <div class="group-head"><span>Messages</span></div>
   ${segOf('lang',[['hinglish','Hinglish'],['english','English']])}
   <p class="group-foot">Changes the ready-made templates. Templates you’ve edited stay as you wrote them.</p>
-  <div class="group" style="margin-top:12px">${TPL_ORDER.concat('tutorial').map(k=>`<button class="row" data-act="tplSheet" data-k="${k}"><span class="row-main"><span class="row-title">${TPL_NAMES[k]}</span></span>${k in st.templates?'<span class="row-end">Edited</span>':''}${chev}</button>`).join('')}</div>
+  <div class="group" style="margin-top:12px">${TPL_ORDER.concat('options','tutorial').map(k=>`<button class="row" data-act="tplSheet" data-k="${k}"><span class="row-main"><span class="row-title">${TPL_NAMES[k]}</span></span>${k in st.templates?'<span class="row-end">Edited</span>':''}${chev}</button>`).join('')}</div>
+  <div class="group-head"><span>Song lists</span></div>
+  <div class="group">${songLists().map(l=>`<button class="row" data-act="openList" data-l="${l.id}"><span class="row-main"><span class="row-title">${esc(l.name)}</span></span><span class="row-end">${l.songs.length} song${l.songs.length===1?'':'s'}</span>${chev}</button>`).join('')}<button class="row add" data-act="newList">${ic('plus')}New list</button></div>
+  <p class="group-foot">Lists are shared by all clients. Send one from a performance on a client’s Songs tab.</p>
   <div class="group-head"><span>Reminders</span></div>
   ${remindersHTML()}
   <div class="group-head"><span>Appearance</span></div>
@@ -523,6 +537,56 @@ function moreView(){
   ${ArkNative.isNative()?'':`<a class="row" href="https://github.com/Romank12-vs/ark-studios/releases/latest/download/ARK-Studios.apk"><span class="row-main"><span class="row-title">Get the Android app</span><span class="row-sub">iPhone: tap Share in Safari, then “Add to Home Screen”</span></span>${chev}</a>`}
   <button class="row danger-row" data-act="wipe">Delete all data</button></div>`;
   return h;
+}
+// One song list: its songs, newest first unless reordered. Pushed from Settings.
+function songListView(){
+  const l=getL(cur().l);if(!l){ui.stack=[{v:'more'}];return moreView()}
+  const n=l.songs.length,tot=l.songs.reduce((a,x)=>a+x.dur,0),prev=ui.stack[ui.stack.length-2];
+  return `<div class="topbar" id="topbar"><button class="iconbtn back-btn" data-act="back">${ic('back')}${prev&&prev.v==='more'?'Settings':'Back'}</button><span class="t">${esc(l.name)}</span><button class="iconbtn text-btn" data-act="listMenu" data-l="${l.id}" aria-label="Options for ${esc(l.name)}">${ic('more')}</button></div>
+  <header class="pagehead"><h1 class="large-title">${esc(l.name)}</h1><p class="page-sub">${n} song${n===1?'':'s'}${tot?' · '+fmtDur(tot):''}</p></header>
+  <div class="group"><button class="row add" data-act="newListSong" data-l="${l.id}">${ic('plus')}Add song</button>${l.songs.map(x=>`<button class="row" data-act="editListSong" data-l="${l.id}" data-x="${x.id}"><span class="row-main"><span class="row-title">${esc(x.title)}</span>${x.artist?`<span class="row-sub">${esc(x.artist)}</span>`:''}</span>${x.dur?`<span class="row-end">${fmtDur(x.dur)}</span>`:''}</button>`).join('')}</div>
+  <p class="group-foot">${n?'Clients see these songs numbered in this order.':'Add the songs you suggest for this kind of performance. New songs go to the top.'}</p>`;
+}
+function listForm(l){
+  const n=!l;
+  openSheet(n?'New list':'Rename list',`<label class="field"><span>List name</span><input type="text" id="f_lname" value="${esc(l&&l.name)}" placeholder="e.g. Brothers, Kids, Grandparents"><small>A performance uses the list whose name is in its own, like “Bride” for “Bride entry”.</small></label>`,{save:{act:'saveList',data:{l:l?l.id:''},label:n?'Add':'Save'}});
+  setTimeout(()=>{const f=$('#f_lname');if(f) f.focus()},60);
+}
+function listMenu(l){
+  const ids=`data-l="${l.id}"`;
+  openSheet(esc(l.name),`<div class="group">
+  <button class="row" data-act="editList" ${ids}>${ic('edit')}<span class="row-main"><span class="row-title">Rename list</span></span></button>
+  ${l.songs.length>1?`<button class="row" data-act="listSongOrder" ${ids}>${ic('list')}<span class="row-main"><span class="row-title">Reorder songs</span></span></button>`:''}</div>
+  ${deleteRow('Delete list','delList',ids)}`);
+}
+// after: the song added just before in this run of "Save and add another"; the next one goes right below it.
+function listSongForm(l,x,after){
+  const n=!x;x=x||{};
+  openSheet(n?'Add song':'Edit song',`<p class="page-sub" style="margin:-8px 0 12px">${esc(l.name)} list</p>
+  <div class="two"><label class="field"><span>Song</span><input type="text" id="f_lstitle" value="${esc(x.title)}" placeholder="Song name"></label><label class="field"><span>Duration</span><input type="text" inputmode="decimal" id="f_ldur" value="${esc(fmtDur(x.dur))}" placeholder="3:45"></label></div>
+  <label class="field"><span>Film or artist</span><input type="text" id="f_lartist" value="${esc(x.artist)}" placeholder="Optional"></label>
+  ${n?`<button class="btn ghost block" style="margin-top:16px" data-act="saveListSong" data-more="1" data-l="${l.id}" data-after="${after||''}">Save and add another</button>`:deleteRow('Delete song','delListSong',`data-l="${l.id}" data-x="${x.id}"`)}`,{save:{act:'saveListSong',data:{l:l.id,x:x.id||'',after:after||''},label:n?'Add':'Save'}});
+  if(n) setTimeout(()=>{const f=$('#f_lstitle');if(f) f.focus()},60);
+}
+function listOrderSheet(l){
+  openSheet('Song order',`<p class="page-sub" style="margin:-8px 0 12px">${esc(l.name)} list</p><div class="group" id="songOrder">${listOrderRows(l)}</div>`);
+}
+function listOrderRows(l){
+  const n=l.songs.length;
+  return l.songs.map((x,i)=>{
+    const ids=`data-l="${l.id}" data-x="${x.id}"`;
+    return `<div class="row order-row"><span class="order">${i+1}</span><span class="row-main"><span class="row-title">${esc(x.title)}</span></span><button class="iconbtn" data-act="moveListSong" ${ids} data-d="-1" aria-label="Move ${esc(x.title)} up"${i?'':' disabled'}>${ic('up')}</button><button class="iconbtn" data-act="moveListSong" ${ids} data-d="1" aria-label="Move ${esc(x.title)} down"${i<n-1?'':' disabled'}>${ic('down')}</button></div>`;
+  }).join('');
+}
+// Tick the songs the client chose from a list; each joins the performance with its film and duration.
+function pickSheet(c,p,lid){
+  const sl=getL(lid),have=new Set(p.songs.map(x=>x.title.trim().toLowerCase())),ids=`data-c="${c.id}" data-p="${p.id}"`;
+  const chips=`<div class="chips msg-chips" role="group" aria-label="Song list">${songLists().map(l=>`<button class="chip" data-act="pickList" ${ids} data-l="${l.id}" aria-pressed="${l.id===lid}">${esc(l.name)}</button>`).join('')}</div>`;
+  const rows=sl&&sl.songs.length?`<div class="group">${sl.songs.map(x=>{const got=have.has(x.title.trim().toLowerCase());
+    return `<label class="row pick-row${got?' got':''}"><input type="checkbox" name="pick" value="${x.id}"${got?' checked disabled':''}><span class="row-main"><span class="row-title">${esc(x.title)}</span>${x.artist||got?`<span class="row-sub">${esc([x.artist,got?'Already added':''].filter(Boolean).join(' · '))}</span>`:''}</span>${x.dur?`<span class="row-end">${fmtDur(x.dur)}</span>`:''}</label>`}).join('')}</div>`
+    :`<p class="group-foot">${sl?`The ${esc(sl.name)} list has no songs yet.`:songLists().length?'Pick a list above.':'Add a song list in Settings first.'}</p>`;
+  openSheet('Pick songs',`<p class="page-sub" style="margin:-8px 0 12px">${esc(p.title)}</p>${chips}${rows}`,{save:{act:'savePicks',data:{c:c.id,p:p.id,l:lid||''},label:'Add'}});
+  const on=document.querySelector('.msg-chips [aria-pressed="true"]');if(on&&on.scrollIntoView) on.scrollIntoView({inline:'center',block:'nearest'}); // Sisters, Friends… start off-screen
 }
 // Each template opens in its own sheet; edits save as you type.
 function fitText(el){if(!el) return;el.style.height='auto';el.style.height=el.scrollHeight+'px'}
@@ -546,7 +610,7 @@ function restoreScroll(){
 const TABS=[['home','Today','sun'],['clients','Clients','users'],['money','Money','wallet'],['more','Settings','gear']];
 function render(scroll){
   const v=cur().v;
-  const html=v==='client'?clientView():v==='clients'?clientsView():v==='schedule'?scheduleView():v==='money'?moneyView():v==='todo'?todoView():v==='more'?moreView():homeView();
+  const html=v==='client'?clientView():v==='clients'?clientsView():v==='schedule'?scheduleView():v==='money'?moneyView():v==='todo'?todoView():v==='songlist'?songListView():v==='more'?moreView():homeView();
   $('#app').innerHTML=html;
   const root=ui.stack[0].v;
   $('#tabs').innerHTML=TABS.map(([k,l,i])=>`<button data-act="nav" data-v="${k}" ${root===k?'aria-current="page"':''}>${ic(i)}${l}</button>`).join('');
@@ -655,7 +719,9 @@ function perfForm(c,p){
 }
 function songForm(c,p,s){
   const n=!s;s=s||{steps:{}};
+  const sl=n&&songLists().length?listFor(songLists(),p):null;
   openSheet(n?'New song':'Edit song',`
+  ${n&&songLists().length?`<div class="group" style="margin-bottom:16px"><button class="row" data-act="pickFromList" data-c="${c.id}" data-p="${p.id}">${ic('list')}<span class="row-main"><span class="row-title">${sl?'Pick from the '+esc(sl.name)+' list':'Pick from a song list'}</span></span>${ic('chev','row-chev')}</button></div>`:''}
   <div class="two"><label class="field" style="grid-column:span 1"><span>Song</span><input type="text" id="f_stitle" value="${esc(s.title)}" placeholder="Song name"></label><label class="field"><span>Duration</span><input type="text" inputmode="decimal" id="f_dur" value="${esc(fmtDur(s.dur))}" placeholder="3:45"></label></div>
   ${moreDetails(!n&&!!(s.artist||s.cut||s.ref||s.tutorial||s.notes),`<label class="field"><span>Film or artist</span><input type="text" id="f_artist" value="${esc(s.artist)}" placeholder="Optional"></label>
   <label class="field"><span>Editing notes</span><input type="text" id="f_cut" value="${esc(s.cut)}" placeholder="e.g. 0:45 to 2:10, add dhol at the end"></label>
@@ -719,9 +785,14 @@ function composer(){
   const k=ui.compose,c=getC(k.c);if(!c) return;
   const text=fill(tplText(k.t),msgVars(c,k));
   const tut=k.t==='tutorial', to=tut||k.t==='runsheet'?'':c.phone;
-  const chips=tut?'':`<div class="chips msg-chips" role="group" aria-label="Message type">${TPL_ORDER.map(t=>`<button class="chip" data-act="tpl" data-t="${t}" aria-pressed="${k.t===t}">${TPL_CHIP[t]}</button>`).join('')}</div>`;
+  // Song options: one chip per song list instead of the message types.
+  const opts=k.t==='options',p=opts&&getP(c,k.pid),sl=opts&&getL(k.lid);
+  if(opts&&!p) return;
+  const chips=tut?'':opts?`<p class="page-sub" style="margin:-8px 0 12px">${esc(p.title)}</p><div class="chips msg-chips" role="group" aria-label="Song list">${songLists().map(l=>`<button class="chip" data-act="optList" data-c="${c.id}" data-p="${p.id}" data-l="${l.id}" aria-pressed="${k.lid===l.id}">${esc(l.name)}</button>`).join('')}</div>
+  ${sl&&sl.songs.length?'':`<p class="group-foot" style="margin:0 4px 12px">${sl?`The ${esc(sl.name)} list has no songs yet. <button class="link" data-act="openList" data-l="${sl.id}">Add songs to it</button>`:songLists().length?'Pick the list for this performance.':`No song lists yet. <button class="link" data-act="newList">Add one</button>`}</p>`}`
+    :`<div class="chips msg-chips" role="group" aria-label="Message type">${TPL_ORDER.map(t=>`<button class="chip" data-act="tpl" data-t="${t}" aria-pressed="${k.t===t}">${TPL_CHIP[t]}</button>`).join('')}</div>`;
   const toLine=to?`<div class="msg-to" id="msgTo"><span>To: <b>${esc(c.name)}</b> (${esc(c.phone)})</span><button class="link" data-act="msgTo">Change</button></div>`:'';
-  openSheet(tut?'Share practice video':'Message '+esc(c.name),`${chips}${toLine}
+  openSheet(tut?'Share practice video':opts?'Song options':'Message '+esc(c.name),`${chips}${toLine}
   <input type="tel" id="toPhone" class="msg-phone" value="${esc(to)}" placeholder="Number, or leave empty to pick a chat or group" aria-label="Send to" ${to?'hidden':''}>
   <textarea id="msg" class="msg-card" rows="${Math.max(6,text.split('\n').length+1)}" aria-label="Message">${esc(text)}</textarea>
   <p class="group-foot">Tap the text to edit it before sending. To change a template for good, edit it in Settings.</p>
@@ -775,7 +846,7 @@ const val=id=>{const el=document.getElementById(id);return el?el.value.trim():''
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b) return;
   const a=b.dataset.act,c=getC(b.dataset.c),p=getP(c,b.dataset.p),s=getS(p,b.dataset.s);
-  const t=b.dataset.t;
+  const t=b.dataset.t,sl=getL(b.dataset.l);
   switch(a){
     case 'nav':tab(b.dataset.v);break;
     case 'push':go(b.dataset.v);break;
@@ -854,6 +925,46 @@ document.addEventListener('click',async e=>{
       const nb=box.querySelector(`[data-s="${s.id}"][data-d="${b.dataset.d}"]`);if(nb&&!nb.disabled) nb.focus({preventScroll:true});
       break;}
     case 'perfMenu':perfMenu(c,p);break;
+    case 'sendOptions':{const g=listFor(songLists(),p);ui.compose={c:c.id,t:'options',pid:p.id,lid:g?g.id:null};composer();break;}
+    case 'optList':ui.compose.lid=sl.id;p.songList=sl.id;save();render(false);composer();break;
+    case 'pickFromList':{const g=listFor(songLists(),p);pickSheet(c,p,g?g.id:'');break;}
+    case 'pickList':p.songList=sl.id;save();render(false);pickSheet(c,p,sl.id);break;
+    case 'savePicks':{
+      const ids=[...document.querySelectorAll('input[name=pick]:checked:not(:disabled)')].map(x=>x.value);
+      const add=sl?sl.songs.filter(x=>ids.includes(x.id)):[];
+      if(!add.length){toast('Tick the songs to add');return}
+      add.forEach(x=>p.songs.push({id:uid(),title:x.title,artist:x.artist,dur:x.dur,cut:'',ref:'',tutorial:'',notes:'',steps:{}}));
+      save();closeSheet();render(false);toast(add.length+' song'+(add.length>1?'s':'')+' added');break;}
+
+    case 'openList':closeSheet();go('songlist',{l:sl.id});break;
+    case 'newList':listForm();break;
+    case 'editList':listForm(sl);break;
+    case 'saveList':{
+      const name=val('f_lname');if(!name){toast('Add the list name');$('#f_lname').focus();return}
+      if(sl){sl.name=name;save();closeSheet();render(false);toast('List renamed');break}
+      const nl={id:uid(),name,songs:[]};songLists().push(nl);save();closeSheet();go('songlist',{l:nl.id});toast('List added');break;}
+    case 'listMenu':listMenu(sl);break;
+    case 'delList':{const sn=snap();state.settings.songLists=songLists().filter(x=>x!==sl);save();closeSheet();ui.stack=[{v:'more'}];render(true);toast(sl.name+' list deleted',sn);break;}
+    case 'newListSong':listSongForm(sl);break;
+    case 'editListSong':listSongForm(sl,sl.songs.find(x=>x.id===b.dataset.x));break;
+    case 'saveListSong':{
+      const title=val('f_lstitle');if(!title){toast('Add the song name');$('#f_lstitle').focus();return}
+      const d={title,artist:val('f_lartist'),dur:parseDur(val('f_ldur'))};
+      const x=sl.songs.find(y=>y.id===b.dataset.x);let ns=null;
+      if(x) Object.assign(x,d);
+      else{ns={id:uid(),...d};const i=sl.songs.findIndex(y=>y.id===b.dataset.after);sl.songs.splice(i<0?0:i+1,0,ns)} // first of a run on top, the rest below it in typed order
+      save();render(false);
+      if(b.dataset.more){listSongForm(sl,null,ns.id);toast('Song added')}else{closeSheet();toast(x?'Song saved':'Song added')}
+      break;}
+    case 'delListSong':{const x=sl.songs.find(y=>y.id===b.dataset.x);const sn=snap();sl.songs=sl.songs.filter(y=>y!==x);save();closeSheet();render(false);toast(x.title+' deleted',sn);break;}
+    case 'listSongOrder':listOrderSheet(sl);break;
+    case 'moveListSong':{
+      const x=sl.songs.find(y=>y.id===b.dataset.x),i=sl.songs.indexOf(x),j=i+(+b.dataset.d);if(i<0||j<0||j>=sl.songs.length) return;
+      [sl.songs[i],sl.songs[j]]=[sl.songs[j],sl.songs[i]];save();render(false);
+      const box=$('#songOrder');if(!box) break;
+      box.innerHTML=listOrderRows(sl);
+      const nb=box.querySelector(`[data-x="${x.id}"][data-d="${b.dataset.d}"]`);if(nb&&!nb.disabled) nb.focus({preventScroll:true});
+      break;}
     case 'shareTut':ui.compose={c:c.id,t:'tutorial',pid:p.id,sid:s.id};composer();break;
 
     case 'newReh':rehForm(c);break;
@@ -929,7 +1040,7 @@ document.addEventListener('click',async e=>{
     case 'copyBackup':{const txt=JSON.stringify({app:BACKUP_MARKER,...state});try{await navigator.clipboard.writeText(txt);state.settings.lastSharedBackupAt=Date.now();quietSave();toast('Backup copied. Paste it somewhere safe.')}catch(err){const bx=$('#backupBox');bx.value=txt;bx.closest('details').open=true;bx.select();toast('Backup shown below, copy it')}break;}
     case 'importPick':$('#importFile').click();break;
     case 'restorePaste':restoreFrom($('#backupBox').value);break;
-    case 'doRestore':{const d=ui.pendingRestore;if(!d) return;ui.pendingRestore=null;const sn=snap();state=normalize(d);save();applyTheme();closeSheet();tab('home');toast('Backup restored',sn);break;}
+    case 'doRestore':{const d=ui.pendingRestore;if(!d) return;ui.pendingRestore=null;const sn=snap();state=fromBackup(d,state.settings.songLists);save();applyTheme();closeSheet();tab('home');toast('Backup restored',sn);break;}
     case 'wipe':{const sn=snap();const st=state.settings;state=blank();state.settings=st;save();tab('home');toast('All data deleted',sn);break;}
   }
 });
@@ -952,6 +1063,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.rem==='digestTime'){if(/^\d\d:\d\d$/.test(t.value)){state.settings.reminders.digestTime=t.value;save()}return}
+  if(t.name==='pick'){const n=document.querySelectorAll('input[name=pick]:checked:not(:disabled)').length,sb=document.querySelector('[data-act=savePicks]');if(sb) sb.textContent=n?'Add '+n:'Add';return}
   if(t.id==='f_type'){const w=$('#f_typeOwnWrap');if(w){w.hidden=t.value!==CUSTOM_FUNC;if(!w.hidden) $('#f_typeOwn').focus()}return}
   if((t.name==='rp'||t.id==='f_client')&&$('#rehPerfs')){
     const sel=val('f_client'),btn=document.querySelector('[data-act=saveReh]');

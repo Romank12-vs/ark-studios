@@ -24,7 +24,17 @@ const V1_TPL={
  custom:"Hi {client} 😊\n\n\n\n— {studio}"};
 const LEAD_CHOICES=[30,60,120];
 const remDefaults=()=>({rehearsal:false,leadMins:60,digest:false,digestTime:'09:00'});
-function blank(){return {v:2,clients:[],settings:{name:'',studio:'',phone:'',upi:'',lang:'hinglish',theme:'auto',templates:{},reminders:remDefaults(),lastAutoBackupAt:0,lastSharedBackupAt:0,backupNudgeSnoozedUntil:0},updatedAt:0}}
+// Song lists: the studio's go-to songs per kind of performance, shared by every client.
+const DEFAULT_LISTS=['Bride','Groom','Couple','Family','Cousins','Sisters','Friends'];
+const defaultSongLists=()=>DEFAULT_LISTS.map(name=>({id:uid(),name,songs:[]}));
+const isObj=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+// Missing (new install, older save) → the defaults; an array is kept, even an empty one, with each entry repaired.
+function cleanSongLists(ls){
+  if(!Array.isArray(ls)) return defaultSongLists();
+  return ls.filter(isObj).map(l=>({id:l.id||uid(),name:String(l.name||'').trim()||'List',
+    songs:(Array.isArray(l.songs)?l.songs:[]).filter(isObj).map(x=>({id:x.id||uid(),title:String(x.title||'').trim()||'Song',artist:String(x.artist||''),dur:Number.isFinite(x.dur)&&x.dur>0?x.dur:0}))}));
+}
+function blank(){return {v:2,clients:[],settings:{name:'',studio:'',phone:'',upi:'',lang:'hinglish',theme:'auto',templates:{},reminders:remDefaults(),songLists:defaultSongLists(),lastAutoBackupAt:0,lastSharedBackupAt:0,backupNudgeSnoozedUntil:0},updatedAt:0}}
 function normalize(s){
   const b=blank(); s=s&&typeof s==='object'?s:{};
   const st=s.settings||{};
@@ -33,7 +43,8 @@ function normalize(s){
     rehearsal:rm.rehearsal===true,
     leadMins:LEAD_CHOICES.includes(rm.leadMins)?rm.leadMins:rd.leadMins,
     digest:rm.digest===true,
-    digestTime:typeof rm.digestTime==='string'&&/^\d{2}:\d{2}$/.test(rm.digestTime)?rm.digestTime:rd.digestTime}};
+    digestTime:typeof rm.digestTime==='string'&&/^\d{2}:\d{2}$/.test(rm.digestTime)?rm.digestTime:rd.digestTime},
+    songLists:cleanSongLists(st.songLists)};
   const tp=st.templates||{};
   if(s.v===2) b.settings.templates={...tp};
   else Object.keys(tp).forEach(k=>{if(tp[k]&&tp[k]!==V1_TPL[k]) b.settings.templates[k==='full'?'update':k]=tp[k]}); // keep only v1 templates she edited
@@ -41,7 +52,7 @@ function normalize(s){
     id:c.id||uid(),name:c.name||'Client',phone:c.phone||'',event:c.event||'',date:c.date||'',venue:c.venue||'',
     status:c.status||'booked',source:c.source||'',notes:c.notes||'',createdAt:c.createdAt||Date.now(),
     songsIncluded:c.songsIncluded||'',rehearsalsIncluded:c.rehearsalsIncluded||'',
-    performances:(c.performances||[]).map(p=>({id:p.id||uid(),title:p.title||'Performance',type:p.type||'',format:p.format||'',people:p.people||'',props:p.props||'',
+    performances:(c.performances||[]).map(p=>({id:p.id||uid(),title:p.title||'Performance',type:p.type||'',format:p.format||'',people:p.people||'',props:p.props||'',songList:typeof p.songList==='string'?p.songList:'',
       performers:(p.performers||[]).map(x=>({id:x.id||uid(),name:x.name||''})),
       songs:(p.songs||[]).map(x=>({id:x.id||uid(),title:x.title||'Song',artist:x.artist||'',dur:x.dur||0,cut:x.cut||'',ref:x.ref||'',tutorial:x.tutorial||'',notes:x.notes||'',steps:x.steps||{}}))})),
     rehearsals:(c.rehearsals||[]).map(r=>({id:r.id||uid(),date:r.date||todayISO(),time:r.time||'',mins:r.mins||90,place:r.place||'Studio',perfIds:r.perfIds||[],songIds:r.songIds||[],notes:r.notes||'',status:r.status||'planned',attendance:r.attendance||{}})),
@@ -113,6 +124,38 @@ function customFuncs(clients,known){
   }
   return out.sort((a,b)=>a.localeCompare(b));
 }
-const api={customFuncs,receiptPayment,LEAD_CHOICES,STEPS,V1_TPL,uid,pad,isoOf,todayISO,addDays,daysLeft,fmtDate,dayLabel,fmtTime,parseDur,fmtDur,money,num,waNumber,waHref,nextIdx,doneN,nextStepKey,nextStepLabel,nextStepDoneLabel,songsOf,perfDur,readyOf,totals,isActive,upcomingReh,rehItems,nextRehFor,blank,normalize,BACKUP_MARKER,backupFileName,parseBackup};
+// Words of a name for matching: lower case, letters only, "'s" and a plural s dropped ("Bride's", "Brides" → bride).
+const nameWords=t=>String(t||'').toLowerCase().replace(/['’]s\b/g,'').split(/[^\p{L}]+/u).filter(Boolean).map(w=>w.length>3&&w.endsWith('s')?w.slice(0,-1):w);
+// The list for a performance: the one picked for it while that list exists, else a guess from its title.
+// A list fits when every word of its name is in the title; the one named latest in the title wins
+// ("Bride's sisters" → Sisters), the earlier list on a tie.
+function listFor(lists,p){
+  lists=lists||[];
+  const picked=p&&p.songList&&lists.find(l=>l.id===p.songList);
+  if(picked) return picked;
+  const words=nameWords(p&&p.title);
+  let best=null,bestAt=-1;
+  for(const l of lists){
+    const need=nameWords(l.name);if(!need.length) continue;
+    const at=need.map(w=>words.lastIndexOf(w));
+    if(at.some(i=>i<0)) continue;
+    const pos=Math.max(...at);
+    if(pos>bestAt){best=l;bestAt=pos}
+  }
+  return best;
+}
+// "1. Kudmayi (Rocky Aur Rani) – 3:40", one line per song in list order; film and duration only when set.
+function songOptionsText(l){
+  const ss=(l&&l.songs)||[];
+  return ss.length?ss.map((x,i)=>`${i+1}. ${x.title}${x.artist?' ('+x.artist+')':''}${x.dur?' – '+fmtDur(x.dur):''}`).join('\n'):'—';
+}
+// The state a restored backup becomes. A backup from before song lists knows nothing about them,
+// so the lists already on the phone stay rather than being swapped for empty defaults.
+function fromBackup(d,currentLists){
+  const s=normalize(d);
+  if(!(d&&d.settings&&Array.isArray(d.settings.songLists))) s.settings.songLists=currentLists;
+  return s;
+}
+const api={fromBackup,listFor,songOptionsText,customFuncs,receiptPayment,LEAD_CHOICES,STEPS,V1_TPL,uid,pad,isoOf,todayISO,addDays,daysLeft,fmtDate,dayLabel,fmtTime,parseDur,fmtDur,money,num,waNumber,waHref,nextIdx,doneN,nextStepKey,nextStepLabel,nextStepDoneLabel,songsOf,perfDur,readyOf,totals,isActive,upcomingReh,rehItems,nextRehFor,blank,normalize,BACKUP_MARKER,backupFileName,parseBackup};
 if(typeof module!=='undefined'&&module.exports) module.exports=api; else window.TaalCore=api;
 })();

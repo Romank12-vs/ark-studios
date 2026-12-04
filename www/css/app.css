@@ -331,3 +331,6 @@ details.more[open]>summary .more-chev{transform:rotate(180deg)}
 .row-title.wrap,.row-sub.wrap{white-space:normal}
 .update-banner .update-btns{padding:0 14px 12px;gap:8px}
 .update-banner>*+*{border-top:0}
+/* Song lists: picking the client's songs */
+.pick-row input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--accent)}
+.pick-row.got .row-title{color:var(--muted)}
